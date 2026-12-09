@@ -20,6 +20,60 @@ def get_tool_path(tool_name: str) -> str:
     if os.path.exists(win_path): return win_path
     return tool_name
 
+def convert_banner_audio():
+    """Convert assets/resources/audio.wav to 3DS banner-compliant format (44100 Hz stereo)."""
+    src = "assets/resources/audio.wav"
+    dst = "assets/resources/audio_banner.wav"
+    
+    if not os.path.exists(src):
+        print(f"  WARNING: Source audio not found: {src}")
+        print(f"  Creating silent 44100 Hz stereo fallback...")
+        try:
+            subprocess.run([
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                "-t", "3", "-c:a", "pcm_s16le", dst
+            ], check=True)
+            print(f"  Silent banner audio created: {dst}")
+        except Exception as e:
+            print(f"  ERROR: Could not create silent audio: {e}")
+        return
+    
+    print(f"  Converting banner audio: {src} -> {dst}")
+    print(f"  Target format: 44100 Hz, stereo, 16-bit PCM, max 3 seconds")
+    
+    try:
+        result = subprocess.run([
+            "ffmpeg", "-y", "-i", src,
+            "-ac", "2",
+            "-ar", "44100",
+            "-sample_fmt", "s16",
+            "-t", "3",
+            dst
+        ], check=True, capture_output=True, text=True)
+        
+        if os.path.exists(dst):
+            verify = subprocess.run([
+                "ffprobe", "-v", "error",
+                "-show_entries", "stream=sample_rate,channels,codec_name,duration",
+                "-of", "default=noprint_wrappers=1",
+                dst
+            ], capture_output=True, text=True)
+            
+            print(f"  ✓ Banner audio prepared: {dst}")
+            print(f"  Output format:\n{verify.stdout}")
+            size = os.path.getsize(dst)
+            print(f"  File size: {size} bytes (expected ~529244)")
+        else:
+            print(f"  ERROR: Output file not created: {dst}")
+            if result.stderr:
+                print(f"  FFmpeg error: {result.stderr}")
+    except subprocess.CalledProcessError as e:
+        print(f"  ERROR: FFmpeg failed with code {e.returncode}")
+        if e.stderr:
+            print(f"  Error output: {e.stderr}")
+    except Exception as e:
+        print(f"  ERROR: Could not prepare banner audio: {e}")
+
 def main():
     os.makedirs("assets/romfs/haxe3ds", exist_ok=True)
     with open("assets/romfs/haxe3ds/version", "w") as f: 
@@ -31,13 +85,14 @@ def main():
 
     excluded_files = {
         os.path.normpath("assets/resources/audio.wav"),
+        os.path.normpath("assets/resources/audio_banner.wav"),
         os.path.normpath("assets/romfs/resources/audio.wav"),
         os.path.normpath("resources/audio.wav"),
         os.path.normpath("audio.wav"),
         os.path.normpath("assets/resources/icon.png"),
         os.path.normpath("assets/resources/banner.png")
     }
-    looped_files = { os.path.normpath("assets/sounds/home.ogg") }
+    looped_files = { os.path.normpath("assets/music/menus/menu.ogg") }
 
     tex3ds_path = get_tool_path("tex3ds")
     cwavtool_path = get_tool_path("cwavtool")
@@ -177,5 +232,26 @@ def main():
                 if ext == ".wav": os.remove(file_path)
             except Exception as e: print(f"Error cwavtool: {e}")
 
+    picasso_path = get_tool_path("picasso")
+    if picasso_path:
+        print(f"\nUsing picasso at: {picasso_path}")
+        for root, dirs, files in os.walk("assets"):
+            for file in files:
+                if file.endswith(".pica") and not file.endswith(".v.pica"):
+                    file_path = os.path.join(root, file)
+                    vsh_path = os.path.join(root, file.replace(".pica", ".v.pica"))
+                    out_path = os.path.join(root, file.replace(".pica", ".shbin"))
+                    
+                    if os.path.exists(vsh_path):
+                        print(f"Compiling shader: {file}")
+                        try:
+                            subprocess.run([picasso_path, "-o", out_path, vsh_path, file_path], check=True)
+                            print(f"  SUCCESS: {out_path}")
+                        except Exception as e:
+                            print(f"  ERROR: picasso failed for {file}: {e}")
+    else:
+        print("\nWARNING: picasso not found. Shaders will not be compiled.")
+
 if __name__ == "__main__":
     main()
+    convert_banner_audio()
